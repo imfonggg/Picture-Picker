@@ -1,121 +1,185 @@
-import { useState } from 'react'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import heroImg from './assets/hero.png'
-import './App.css'
+import { useState, useEffect, useRef } from "react";
+import ImgMediaCard from "./components/Card";
+import AppBar from "./components/AppBar";
+import Album from "./components/Album";
+import Grid from "@mui/material/Grid";
+import Button from "@mui/material/Button";
+import Typography from "@mui/material/Typography";
+import CircularProgress from "@mui/material/CircularProgress";
 
-function App() {
-  const [count, setCount] = useState(0)
+interface MediaItem {
+  id: string;
+  mediaFile: {
+    baseUrl: string;
+    filename: string;
+  };
+}
+
+type AppState = "loading" | "login" | "ready" | "waiting" | "browsing" | "done" | "album";
+
+export default function App() {
+  const [appState, setAppState] = useState<AppState>("loading");
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const stopPolling = () => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  };
+
+  const loadItems = async (sessionId: string) => {
+    const res = await fetch(`/api/picker/items/${sessionId}`, { credentials: "include" });
+    const data = await res.json();
+    setMediaItems(data.mediaItems || []);
+    setCurrentIndex(0);
+    setAppState("browsing");
+  };
+
+  const startPolling = (sessionId: string) => {
+    setAppState("waiting");
+    pollRef.current = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/picker/status/${sessionId}`, { credentials: "include" });
+        const data = await res.json();
+        if (data.mediaItemsSet) {
+          stopPolling();
+          await loadItems(sessionId);
+        }
+      } catch {
+        stopPolling();
+        setAppState("ready");
+      }
+    }, 2000);
+  };
+
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get("code");
+
+    if (code) {
+      fetch("/api/auth/callback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ code }),
+      }).then((r) => r.json()).then((d) => {
+        if (d.success) {
+          window.history.replaceState({}, "", "/");
+          fetch("/api/auth/status", { credentials: "include" })
+            .then((r) => r.json())
+            .then((s) => setUserEmail(s.email));
+          setAppState("ready");
+        }
+      });
+      return;
+    }
+
+    fetch("/api/auth/status", { credentials: "include" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.authenticated) {
+          setUserEmail(d.email);
+          setAppState("ready");
+        } else {
+          setAppState("login");
+        }
+      });
+
+    return stopPolling;
+  }, []);
+
+  const handleLogin = async () => {
+    const res = await fetch("/api/auth/login", { credentials: "include" });
+    const { authUrl } = await res.json();
+    window.location.href = authUrl;
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+    setUserEmail(null);
+    setAppState("login");
+    stopPolling();
+  };
+
+  const handlePickPhotos = async () => {
+    const res = await fetch("/api/picker/create", { method: "POST", credentials: "include" });
+    const data = await res.json();
+    window.open(data.pickerUri, "_blank");
+    startPolling(data.id);
+  };
+
+  const handleNext = () => {
+    const next = currentIndex + 1;
+    if (next >= mediaItems.length) {
+      setAppState("done");
+    } else {
+      setCurrentIndex(next);
+    }
+  };
+
+  const currentItem = mediaItems[currentIndex];
 
   return (
     <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+      <AppBar
+        isAuthenticated={appState !== "loading" && appState !== "login"}
+        userEmail={userEmail}
+        onAlbumClick={() => setAppState("album")}
+        onHomeClick={() => setAppState(appState !== "login" ? "ready" : "login")}
+        onLogoutClick={handleLogout}
+      />
+      <Grid
+        container
+        direction="column"
+        alignItems="center"
+        justifyContent="center"
+        sx={{ minHeight: "100vh", gap: 2 }}
+      >
+        {appState === "loading" && <CircularProgress />}
 
-      <div className="ticks"></div>
+        {appState === "login" && (
+          <Button variant="contained" size="large" onClick={handleLogin}>
+            Login with Google
+          </Button>
+        )}
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+        {appState === "ready" && (
+          <Button variant="contained" size="large" onClick={handlePickPhotos}>
+            Pick Photos
+          </Button>
+        )}
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
+        {appState === "waiting" && (
+          <>
+            <CircularProgress />
+            <Typography>Waiting for you to finish picking photos...</Typography>
+          </>
+        )}
+
+        {appState === "browsing" && currentItem && (
+          <ImgMediaCard
+            imageUrl={`/api/proxy-image?url=${encodeURIComponent(currentItem.mediaFile.baseUrl + "=w500-h500")}`}
+            filename={currentItem.mediaFile.filename}
+            mediaId={currentItem.id}
+            baseUrl={currentItem.mediaFile.baseUrl}
+            onNext={handleNext}
+          />
+        )}
+
+        {appState === "done" && (
+          <>
+            <Typography variant="h6">All done!</Typography>
+            <Button variant="outlined" onClick={() => setAppState("ready")}>
+              Pick more photos
+            </Button>
+          </>
+        )}
+
+        {appState === "album" && <Album />}
+      </Grid>
     </>
-  )
+  );
 }
-
-export default App
